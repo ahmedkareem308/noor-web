@@ -28,6 +28,8 @@ nav .on span{background:#c6a66455;border-radius:16px;padding:0 18px}
 .grid svg{width:34px;height:34px;color:var(--pri)}
 .am{font-family:Amiri,serif;line-height:2;white-space:pre-line}
 select,input[type=text],input[type=search]{width:100%;border:1px solid #c6a664aa;border-radius:12px;padding:8px 12px;background:var(--card);margin-bottom:8px}
+.page{position:relative}
+.page .cover{position:absolute;left:0;right:0;top:0;bottom:0;background:var(--card);border:1px solid #c6a664;display:flex;justify-content:center;padding-top:8px}
 .page img{width:100%;height:auto;display:block}
 .dark .page img{filter:invert(1)}
 .counter{width:220px;height:220px;border-radius:50%;background:var(--pri);color:var(--on);border:6px solid var(--gold);font-size:56px;font-weight:700;margin:20px auto;display:block;touch-action:manipulation}

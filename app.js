@@ -61,11 +61,15 @@ const pages = {};
 
 pages.home = async () => {
   const p = nextPrayer(), h = shifted(new Date());
-  const tiles = [['menu_book','المصحف','mushaf'],['headphones','التلاوات','audio'],['access_time','المواقيت','prayer'],['wb_twilight','الأذكار','adhkar'],['format_quote','الأحاديث','hadith'],['touch_app','المسبحة','tasbih'],['explore','القبلة','qibla'],['calendar_month','التقويم','calendar'],['settings','الإعدادات','settings']];
+  const tiles = [['menu_book','المصحف','mushaf'],['headphones','التلاوات','audio'],['access_time','المواقيت','prayer'],['bookmark_border','التسميع','tasmee'],['download','التنزيلات','downloads'],['wb_twilight','الأذكار','adhkar'],['format_quote','الأحاديث','hadith'],['touch_app','المسبحة','tasbih'],['explore','القبلة','qibla'],['calendar_month','التقويم','calendar'],['settings','الإعدادات','settings']];
   view.innerHTML = `<div class="hero">${h.d} ${MONTHS[h.m - 1]} ${h.y} هـ · ${esc(city())}<div class="gold">الصلاة القادمة</div><b>${PRAYERS[p.i]}</b>${clock(p.time)}<div>${remaining(p.time)}</div></div>
     <div class="grid">${tiles.map(([i, l, r]) => `<button class="card" data-go="${r}">${icon(i)}${l}</button>`).join('')}</div>
     <div id="daily"></div><p class="foot">${COPYRIGHT}</p>`;
-  on('[data-go]', (el) => { location.hash = el.dataset.go; });
+  on('[data-go]', (el) => {
+    if (el.dataset.go !== 'tasmee') { location.hash = el.dataset.go; return; }
+    tasmee = true;
+    location.hash = 'mushaf/' + store.get('lastPage', 1);
+  });
   const all = await json('data/nawawi.json');
   const daily = $('#daily');
   if (daily) daily.innerHTML = `<div class="card"><b class="gold">حديث اليوم</b><p class="am">${esc(all[Math.floor(Date.now() / 86400000) % all.length].text)}</p></div>`;
@@ -76,37 +80,84 @@ pages.mushaf = async (arg) => {
   const surahs = await json('data/surahs.json');
   const last = store.get('lastPage'), marks = store.get('marks', []);
   const row = (label, page) => `<button class="card list row" data-page="${page}"><span>${label}</span><small>صفحة ${page}</small></button>`;
-  view.innerHTML = (last ? `<p style="text-align:center;margin-bottom:10px"><button class="btn" data-page="${last}">متابعة القراءة · صفحة ${last}</button></p>` : '')
+  view.innerHTML = ('caches' in window ? '<p style="text-align:center;margin-bottom:10px"><button class="btn" id="all"></button></p>' : '')
+    + (last ? `<p style="text-align:center;margin-bottom:10px"><button class="btn" data-page="${last}">متابعة القراءة · صفحة ${last}</button></p>` : '')
     + marks.map((p) => row('علامة', p)).join('')
     + `<select id="juz"><option value="">انتقل إلى جزء…</option>${JUZ.map((p, i) => `<option value="${p}">الجزء ${i + 1}</option>`).join('')}</select>`
     + surahs.map(([n, name, page]) => row(`${n}. سورة ${name}`, page)).join('');
   on('[data-page]', (el) => { location.hash = 'mushaf/' + el.dataset.page; });
   $('#juz').onchange = (e) => { if (e.target.value) location.hash = 'mushaf/' + e.target.value; };
+  if ($('#all')) {
+    $('#all').onclick = saveAllPages;
+    if (!savingPages) pagesDone = await savedPages();
+    showPages();
+  }
 };
 
 /* Pages are fetched as text: the host serves SVG as plain text, which <img> refuses. */
-async function pageBlob(n) {
-  const url = MUSHAF + String(n).padStart(3, '0') + '.svg';
+const pageLink = (n) => MUSHAF + String(n).padStart(3, '0') + '.svg';
+/* Saved pages are compressed when the browser can, about a quarter of the size. */
+const canZip = 'CompressionStream' in window;
+async function pageText(n) {
+  const url = pageLink(n);
   const cache = 'caches' in window ? await caches.open('mushaf') : null;
-  let response = cache && await cache.match(url);
-  if (!response) {
-    response = await fetch(url);
-    if (!response.ok) throw new Error(response.status);
-    if (cache) await cache.put(url, response.clone());
+  const saved = cache && await cache.match(url);
+  if (saved) return saved.headers.get('x-zip') ? new Response(saved.body.pipeThrough(new DecompressionStream('gzip'))).text() : saved.text();
+  const response = await fetch(url);
+  if (!response.ok) throw new Error(response.status);
+  const text = await response.text();
+  if (cache) {
+    const body = canZip ? await new Response(new Blob([text]).stream().pipeThrough(new CompressionStream('gzip'))).blob() : text;
+    await cache.put(url, new Response(body, { headers: canZip ? { 'x-zip': '1' } : {} }));
   }
-  return new Blob([await response.text()], { type: 'image/svg+xml' });
+  return text;
+}
+const pageBlob = async (n) => new Blob([await pageText(n)], { type: 'image/svg+xml' });
+
+let savingPages = false, pagesDone = 0;
+const savedPages = async () => ('caches' in window ? (await (await caches.open('mushaf')).keys()).length : 0);
+function showPages() {
+  const b = $('#all'); if (!b) return;
+  b.textContent = savingPages ? `إيقاف · ${pagesDone} من 604` : pagesDone >= 604 ? 'المصحف كله محفوظ ✓' : `تنزيل المصحف للقراءة بدون نت (${pagesDone} من 604)`;
+}
+async function saveAllPages() {
+  if (savingPages) { savingPages = false; return; }
+  savingPages = true;
+  navigator.storage?.persist?.();
+  try {
+    pagesDone = 0;
+    for (let n = 1; n <= 604 && savingPages; n++) { await pageText(n); pagesDone = n; showPages(); }
+  } catch { alert('توقف التنزيل. تحقق من الإنترنت والمساحة ثم أعد المحاولة.'); }
+  savingPages = false;
+  pagesDone = await savedPages();
+  showPages();
 }
 let pageUrl;
+let tasmee = false;
 async function mushafPage(n) {
   n = Math.min(604, Math.max(1, n || 1));
   store.set('lastPage', n);
   const marked = () => store.get('marks', []).includes(n);
-  view.innerHTML = `<div class="row"><button id="prev">${icon('chevron_right')} السابقة</button><button id="mark">${icon(marked() ? 'bookmark' : 'bookmark_border')} ${n}</button><button id="next">التالية ${icon('chevron_left')}</button></div><div class="page" id="page"><p class="foot">جارٍ التحميل…</p></div>`;
+  let revealed = 0;
+  view.innerHTML = `<div class="row"><button id="prev">${icon('chevron_right')} السابقة</button><button id="mark">${icon(marked() ? 'bookmark' : 'bookmark_border')} ${n}</button><button id="next">التالية ${icon('chevron_left')}</button></div><p style="text-align:center;margin:8px"><button class="btn" id="tasmee">${tasmee ? 'إنهاء التسميع' : 'التسميع'}</button></p>
+    <div class="row" id="tools"${tasmee ? '' : ' hidden'}><button id="hide">أخفِ سطر</button><button class="btn" id="show">اكشف سطر</button><button id="showAll">اكشف الكل</button></div>
+    <div class="page" id="page"><p class="foot">جارٍ التحميل…</p></div>`;
   const go = (p) => { if (p >= 1 && p <= 604) location.replace('#mushaf/' + p); };
   $('#prev').onclick = () => go(n - 1);
   $('#next').onclick = () => go(n + 1);
   $('#mark').onclick = () => { const m = store.get('marks', []); store.set('marks', marked() ? m.filter((x) => x !== n) : [...m, n]); mushafPage(n); };
   const box = $('#page');
+  /* Every page has 15 equal lines, so the cover moves down one fifteenth at a time. */
+  const reveal = (k) => {
+    revealed = Math.max(0, Math.min(15, k));
+    const cover = box.querySelector('.cover');
+    if (cover) { cover.style.top = `${(revealed / 15) * 100}%`; cover.hidden = revealed === 15; }
+    $('#showAll').textContent = revealed === 15 ? 'غطِّ الكل' : 'اكشف الكل';
+  };
+  $('#show').onclick = () => reveal(revealed + 1);
+  $('#hide').onclick = () => reveal(revealed - 1);
+  $('#showAll').onclick = () => reveal(revealed === 15 ? 0 : 15);
+  $('#tasmee').onclick = () => { tasmee = !tasmee; mushafPage(n); };
   let x = null;
   box.ontouchstart = (e) => { x = e.touches.length === 1 ? e.touches[0].clientX : null; };
   box.ontouchend = (e) => { if (x === null) return; const dx = e.changedTouches[0].clientX - x; if (Math.abs(dx) > 70) go(n + (dx > 0 ? 1 : -1)); };
@@ -115,7 +166,8 @@ async function mushafPage(n) {
     if (!box.isConnected) return;
     if (pageUrl) URL.revokeObjectURL(pageUrl);
     pageUrl = URL.createObjectURL(blob);
-    box.innerHTML = `<img src="${pageUrl}" alt="صفحة ${n} من المصحف">`;
+    box.innerHTML = `<img src="${pageUrl}" alt="صفحة ${n} من المصحف">` + (tasmee ? '<button class="cover">سمّع، ثم المس لتكشف السطر</button>' : '');
+    if (tasmee) { box.querySelector('.cover').onclick = () => reveal(revealed + 1); reveal(revealed); }
   } catch { box.innerHTML = '<p class="foot">هذه الصفحة تحتاج إلى الإنترنت في أول مرة.</p>'; }
 }
 
@@ -136,8 +188,8 @@ async function loadCatalog() {
 const audio = $('#audio');
 let queue, audioUrl;
 const track = (r, s) => r.server.replace(/\/?$/, '/') + String(s).padStart(3, '0') + '.mp3';
-async function play(reciter, surah) {
-  queue = { reciter, surah };
+async function play(reciter, surah, list = reciter.surahs) {
+  queue = { reciter, surah, list };
   const url = track(reciter, surah);
   const saved = 'caches' in window && await (await caches.open('audio')).match(url);
   if (audioUrl) URL.revokeObjectURL(audioUrl);
@@ -149,8 +201,8 @@ async function play(reciter, surah) {
 }
 audio.onended = () => {
   if (!queue) return;
-  const next = queue.reciter.surahs[queue.reciter.surahs.indexOf(queue.surah) + 1];
-  if (next) play(queue.reciter, next);
+  const next = queue.list[queue.list.indexOf(queue.surah) + 1];
+  if (next) play(queue.reciter, next, queue.list);
 };
 
 pages.audio = async (arg) => {
@@ -158,8 +210,25 @@ pages.audio = async (arg) => {
   try { data = await loadCatalog(); } catch { view.innerHTML = '<p class="foot">تعذّر تحميل قائمة القراء. تحتاج إلى الإنترنت في أول مرة.</p>'; return; }
   const reciter = data.reciters.find((r) => r.id === arg);
   if (reciter) {
-    view.innerHTML = `<div class="card"><b>${esc(reciter.name)}</b><div>${esc(reciter.moshaf)}</div></div>` + reciter.surahs.map((s) => `<div class="card row"><button class="list" data-play="${s}">${s}. سورة ${esc(data.names[s] || s)}</button><button data-save="${s}" aria-label="حفظ للاستماع بدون إنترنت">${icon('download')}</button></div>`).join('');
+    view.innerHTML = `<div class="card"><b>${esc(reciter.name)}</b><div>${esc(reciter.moshaf)}</div><button class="btn" id="allSurahs">تنزيل كل السور</button></div>` + reciter.surahs.map((s) => `<div class="card row"><button class="list" data-play="${s}">${s}. سورة ${esc(data.names[s] || s)}</button><button data-save="${s}" aria-label="حفظ للاستماع بدون إنترنت">${icon('download')}</button></div>`).join('');
     on('[data-play]', (el) => play(reciter, Number(el.dataset.play)));
+    $('#allSurahs').onclick = async (e) => {
+      const button = e.currentTarget;
+      button.disabled = true;
+      try {
+        const cache = await caches.open('audio');
+        navigator.storage?.persist?.();
+        let done = 0;
+        for (const s of reciter.surahs) {
+          if (!button.isConnected) return; // leaving the page stops the download
+          if (!await cache.match(track(reciter, s))) await cache.add(track(reciter, s));
+          const one = view.querySelector(`[data-save="${s}"]`);
+          if (one) one.innerHTML = icon('check');
+          button.textContent = `${++done} من ${reciter.surahs.length}`;
+        }
+        button.textContent = 'كل السور محفوظة ✓';
+      } catch { button.disabled = false; button.textContent = 'تنزيل كل السور'; alert('توقف التنزيل. تحقق من الإنترنت والمساحة.'); }
+    };
     on('[data-save]', async (el) => {
       el.disabled = true; el.textContent = '…';
       try { await (await caches.open('audio')).add(track(reciter, el.dataset.save)); el.innerHTML = icon('check'); }
@@ -169,7 +238,7 @@ pages.audio = async (arg) => {
     if (cache) for (const el of view.querySelectorAll('[data-save]')) if (await cache.match(track(reciter, el.dataset.save))) el.innerHTML = icon('check');
     return;
   }
-  view.innerHTML = '<input type="search" id="q" placeholder="ابحث عن قارئ"><div id="list"></div><p class="foot">المصدر: mp3quran.net</p>';
+  view.innerHTML = '<p style="text-align:center;margin-bottom:8px"><button class="btn" onclick="location.hash=\'downloads\'">التنزيلات</button></p><input type="search" id="q" placeholder="ابحث عن قارئ"><div id="list"></div><p class="foot">المصدر: mp3quran.net</p>';
   const draw = (q) => {
     $('#list').innerHTML = data.reciters.filter((r) => r.name.includes(q)).map((r) => `<button class="card list" data-r="${r.id}">${esc(r.name)}<br><small>${esc(r.moshaf)} · ${r.surahs.length} سورة</small></button>`).join('');
     on('[data-r]', (el) => { location.hash = 'audio/' + el.dataset.r; });
@@ -178,12 +247,29 @@ pages.audio = async (arg) => {
   draw('');
 };
 
+pages.downloads = async () => {
+  const empty = '<p class="foot">لا توجد تنزيلات بعد. افتح التلاوات واختر القارئ ثم اضغط علامة التنزيل.</p>';
+  if (!('caches' in window)) { view.innerHTML = empty; return; }
+  const cache = await caches.open('audio');
+  const urls = new Set((await cache.keys()).map((r) => r.url));
+  if (!urls.size) { view.innerHTML = empty; return; }
+  let data;
+  try { data = await loadCatalog(); } catch { view.innerHTML = empty; return; }
+  const mine = data.reciters.map((r) => ({ r, saved: r.surahs.filter((s) => urls.has(track(r, s))) })).filter((x) => x.saved.length);
+  view.innerHTML = mine.map(({ r, saved }, i) => `<div class="card"><b>${esc(r.name)}</b><div>${esc(r.moshaf)}</div></div>`
+    + saved.map((s) => `<div class="card row"><button class="list" data-play="${i},${s}">${s}. سورة ${esc(data.names[s] || s)}</button><button data-del="${i},${s}" aria-label="حذف">${icon('delete')}</button></div>`).join('')).join('') || empty;
+  const pick = (value) => { const [i, s] = value.split(',').map(Number); return { ...mine[i], s }; };
+  on('[data-play]', (el) => { const { r, saved, s } = pick(el.dataset.play); play(r, s, saved); });
+  on('[data-del]', async (el) => { const { r, s } = pick(el.dataset.del); await cache.delete(track(r, s)); pages.downloads(); });
+};
+
 pages.prayer = () => {
   const t = timesFor(new Date()), p = nextPrayer(), c = city();
   const cityList = [...(store.get('here') ? [HERE] : []), ...Object.keys(CITIES)];
   const options = (list, sel) => list.map((x) => `<option${x === sel ? ' selected' : ''}>${x}</option>`).join('');
   view.innerHTML = `<div class="card">الصلاة القادمة: ${PRAYERS[p.i]}<br>${remaining(p.time)}</div>
     <p style="text-align:center;margin-bottom:8px"><button class="btn" id="locate">تحديد موقعي تلقائيًا</button></p>
+    ${c === HERE ? '<p class="foot">يتحدّث موقعك تلقائيًا عند فتح التطبيق. اختيار مدينة يدويًا يوقف التحديث.</p>' : ''}
     <select id="city">${options(cityList, c)}</select><select id="method">${options(Object.keys(METHODS), store.get('method', Object.keys(METHODS)[0]))}</select>
     <label class="row card"><span>العصر على المذهب الحنفي</span><input type="checkbox" id="hanafi"${store.get('hanafi', false) ? ' checked' : ''}></label>
     ${t.map((time, i) => `<div class="card row"><span>${PRAYERS[i]}<br><small>${clock(time)}</small></span><span><button data-off="${i},1" aria-label="تأخير دقيقة">＋</button> <small>${store.get('offset' + i, 0)}</small> <button data-off="${i},-1" aria-label="تقديم دقيقة">－</button></span></div>`).join('')}
@@ -201,6 +287,26 @@ pages.prayer = () => {
   };
   $('#arm').onclick = () => { armed = !armed; if (armed) unlockAdhan(); else $('#adhan').pause(); pages.prayer(); };
 };
+
+/* Refreshes the position when the app is opened. Asks once; a city picked by hand is left alone. */
+let locating = false;
+function autoLocate() {
+  const first = !store.get('city') && !store.get('asked');
+  if (locating || !navigator.geolocation || (!first && city() !== HERE)) return;
+  locating = true;
+  store.set('asked', true);
+  navigator.geolocation.getCurrentPosition((pos) => {
+    locating = false;
+    if (store.get('city') && city() !== HERE) return;
+    const next = [pos.coords.latitude, pos.coords.longitude], old = store.get('here');
+    if (city() === HERE && old && Math.abs(old[0] - next[0]) < 0.01 && Math.abs(old[1] - next[1]) < 0.01) return;
+    store.set('here', next);
+    store.set('city', HERE);
+    upcoming = nextPrayer();
+    if (['', '#home', '#prayer', '#qibla'].includes(location.hash)) route();
+  }, () => { locating = false; }, { timeout: 30000 });
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden) autoLocate(); });
 
 /* iOS only lets audio start from a tap, so the player is unlocked when the adhan is enabled. */
 let armed = false, rang = 0, upcoming;
@@ -300,12 +406,13 @@ pages.settings = () => {
 };
 
 /* ---------- navigation ---------- */
-const TITLES = { home: 'مصحف ومؤذن بدون انترنت', mushaf: 'المصحف', audio: 'التلاوات', prayer: 'المواقيت', adhkar: 'الأذكار', hadith: 'الأربعون النووية', tasbih: 'المسبحة', qibla: 'القبلة', calendar: 'التقويم الهجري', settings: 'الإعدادات' };
+const TITLES = { home: 'مصحف ومؤذن بدون انترنت', mushaf: 'المصحف', audio: 'التلاوات', prayer: 'المواقيت', adhkar: 'الأذكار', hadith: 'الأربعون النووية', tasbih: 'المسبحة', qibla: 'القبلة', calendar: 'التقويم الهجري', settings: 'الإعدادات', downloads: 'التنزيلات' };
 const TABS = [['home','home','الرئيسية'],['menu_book','mushaf','المصحف'],['headphones','audio','التلاوات'],['access_time','prayer','المواقيت']];
 function route() {
   const [name, arg] = decodeURIComponent(location.hash.slice(1)).split('/');
   const page = pages[name] ? name : 'home';
   stopCompass();
+  if (page !== 'mushaf' || !arg) tasmee = false;
   view.innerHTML = '';
   view.scrollTop = 0;
   $('#title').textContent = TITLES[page];
@@ -320,4 +427,5 @@ theme(store.get('dark', false));
 addEventListener('hashchange', route);
 setInterval(() => { if (['', '#home'].includes(location.hash)) route(); }, 60000);
 route();
+autoLocate();
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');

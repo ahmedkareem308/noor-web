@@ -1,5 +1,5 @@
 // Keeps the app itself available offline. Mushaf pages and recitations are cached by app.js.
-const SHELL = 'shell-v1';
+const SHELL = 'shell-v2';
 const FILES = ['./', 'index.html', 'style.css', 'app.js', 'icons.js', 'manifest.webmanifest', 'vendor/adhan.js',
   'data/adhkar.json', 'data/nawawi.json', 'data/surahs.json', 'fonts/Cairo-Regular.ttf', 'fonts/Cairo-Bold.ttf',
   'fonts/Amiri-Regular.ttf', 'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png'];
