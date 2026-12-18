@@ -1,7 +1,7 @@
 // Keeps the app itself available offline. Mushaf pages and recitations are cached by app.js.
-const SHELL = 'shell-v2';
+const SHELL = 'shell-v3';
 const FILES = ['./', 'index.html', 'style.css', 'app.js', 'icons.js', 'manifest.webmanifest', 'vendor/adhan.js',
-  'data/adhkar.json', 'data/nawawi.json', 'data/surahs.json', 'fonts/Cairo-Regular.ttf', 'fonts/Cairo-Bold.ttf',
+  'data/adhkar.json', 'data/nawawi.json', 'data/surahs.json', 'data/quran.json', 'fonts/Cairo-Regular.ttf', 'fonts/Cairo-Bold.ttf',
   'fonts/Amiri-Regular.ttf', 'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png'];
 self.addEventListener('install', (e) => e.waitUntil(caches.open(SHELL)
   .then((c) => c.addAll(FILES).then(() => c.add('adhan.ogg').catch(() => {}))).then(() => self.skipWaiting())));

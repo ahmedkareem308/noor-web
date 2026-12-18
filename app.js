@@ -56,13 +56,73 @@ function qiblaBearing(lat, lng) {
   return (Math.atan2(Math.sin(delta), Math.cos(lat * rad) * Math.tan(k) - Math.sin(lat * rad) * Math.cos(delta)) / rad + 360) % 360;
 }
 
+/* ---------- banner, khatma plan and word matching ---------- */
+function banner(text) {
+  let b = $('#banner');
+  if (!b) { b = document.createElement('div'); b.id = 'banner'; document.body.append(b); }
+  b.textContent = text; b.hidden = false;
+  clearTimeout(banner.t); banner.t = setTimeout(() => { b.hidden = true; }, 20000);
+  b.onclick = () => { b.hidden = true; };
+}
+const day0 = (d = new Date()) => new Date(d.getFullYear(), d.getMonth(), d.getDate());
+const khatma = {
+  get on() { return !!store.get('kStart'); },
+  get days() { return store.get('kDays', 30); },
+  get page() { return store.get('kPage', 0); },
+  get done() { return this.page >= 604; },
+  get day() { return Math.min(this.days, Math.max(1, Math.round((day0() - day0(new Date(store.get('kStart')))) / 86400000) + 1)); },
+  get target() { return Math.min(604, Math.max(1, Math.ceil(604 * this.day / this.days))); },
+  begin(days) { store.set('kDays', days); store.set('kPage', 0); store.set('kStart', day0().toISOString()); },
+  reached(p) { if (this.on && p > this.page && p <= this.page + 2) store.set('kPage', p); },
+  stop(completed) { if (completed) store.set('kDone', store.get('kDone', 0) + 1); store.remove?.('kStart'); try { localStorage.removeItem('kStart'); localStorage.removeItem('kPage'); } catch {} },
+};
+const MARKS = /[\u0610-\u061A\u064B-\u065F\u0670\u06D6-\u06ED\u0640\u08D3-\u08FF]/g;
+function normWord(w) {
+  w = w.replace(MARKS, '');
+  for (const [a, b] of Object.entries({ 'ٱ': 'ا', 'أ': 'ا', 'إ': 'ا', 'آ': 'ا', 'ى': 'ي', 'ی': 'ي', 'ة': 'ه', 'ؤ': 'و', 'ئ': 'ي' })) w = w.split(a).join(b);
+  return w.split('ء').join('').trim();
+}
+function editDistance(a, b) {
+  let p = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) {
+    const r = [i];
+    for (let j = 1; j <= b.length; j++) r[j] = Math.min(Math.min(r[j - 1], p[j]) + 1, p[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    p = r;
+  }
+  return p[b.length];
+}
+function similar(a, b) {
+  if (a === b) return true;
+  const longest = Math.max(a.length, b.length);
+  if (longest < 5 || Math.abs(a.length - b.length) > 1) return false;
+  return editDistance(a, b) <= (longest >= 9 ? 2 : 1);
+}
+/* 'c' correct, 'w' wrong, 'p' not recited yet. Words skipped before the last recited one are wrong. */
+function judge(expected, spoken) {
+  const n = expected.length, m = spoken.length;
+  const l = Array.from({ length: n + 1 }, () => Array(m + 1).fill(0));
+  for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) l[i][j] = similar(expected[i], spoken[j]) ? l[i + 1][j + 1] + 1 : Math.max(l[i + 1][j], l[i][j + 1]);
+  const hit = Array(n).fill(false);
+  let last = -1, i = 0, j = 0;
+  while (i < n && j < m) {
+    if (similar(expected[i], spoken[j])) { hit[i] = true; last = i; i++; j++; }
+    else if (l[i + 1][j] >= l[i][j + 1]) i++; else j++;
+  }
+  return expected.map((_, k) => (k > last ? 'p' : hit[k] ? 'c' : 'w'));
+}
+let quranData;
+const loadQuran = async () => (quranData ||= await json('data/quran.json'));
+let voiceStop = null;
+
 /* ---------- pages ---------- */
 const pages = {};
 
 pages.home = async () => {
   const p = nextPrayer(), h = shifted(new Date());
-  const tiles = [['menu_book','المصحف','mushaf'],['headphones','التلاوات','audio'],['access_time','المواقيت','prayer'],['bookmark_border','التسميع','tasmee'],['download','التنزيلات','downloads'],['wb_twilight','الأذكار','adhkar'],['format_quote','الأحاديث','hadith'],['touch_app','المسبحة','tasbih'],['explore','القبلة','qibla'],['calendar_month','التقويم','calendar'],['settings','الإعدادات','settings']];
+  const tiles = [['menu_book','المصحف','mushaf'],['headphones','التلاوات','audio'],['access_time','المواقيت','prayer'],['flag','ختمتي','khatma'],['mic','تسميع صوتي','voice'],['bookmark_border','التسميع','tasmee'],['download','التنزيلات','downloads'],['wb_twilight','الأذكار','adhkar'],['format_quote','الأحاديث','hadith'],['touch_app','المسبحة','tasbih'],['explore','القبلة','qibla'],['calendar_month','التقويم','calendar'],['settings','الإعدادات','settings']];
   view.innerHTML = `<div class="hero">${h.d} ${MONTHS[h.m - 1]} ${h.y} هـ · ${esc(city())}<div class="gold">الصلاة القادمة</div><b>${PRAYERS[p.i]}</b>${clock(p.time)}<div>${remaining(p.time)}</div></div>
+    <div class="strip">${timesFor(new Date()).map((t, i) => (i === 1 ? '' : `<div class="${i === p.i ? 'next' : ''}"><b>${PRAYERS[i]}</b><br>${clock(t).replace(/ [صم]$/, '')}</div>`)).join('')}</div>
+    ${store.get('lastPage') ? `<div class="card row"><span>متابعتك للقرآن · صفحة ${store.get('lastPage')}</span><button class="btn" data-go="mushaf/${store.get('lastPage')}">تابع</button></div>` : ''}
     <div class="grid">${tiles.map(([i, l, r]) => `<button class="card" data-go="${r}">${icon(i)}${l}</button>`).join('')}</div>
     <div id="daily"></div><p class="foot">${COPYRIGHT}</p>`;
   on('[data-go]', (el) => {
@@ -132,14 +192,31 @@ async function saveAllPages() {
   pagesDone = await savedPages();
   showPages();
 }
+/* Draws the page dark-on-white and hands it to the share sheet (save to Photos) or downloads it. */
+async function savePageImage(n) {
+  const W = 1380, H = Math.round(W * 550 / 345);
+  const svg = (await pageText(n)).replace('<svg ', `<svg width="${W}" height="${H}" `);
+  const url = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml' }));
+  try {
+    const img = new Image();
+    await new Promise((ok, no) => { img.onload = ok; img.onerror = no; img.src = url; });
+    const c = document.createElement('canvas'); c.width = W; c.height = H;
+    const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, W, H); g.drawImage(img, 0, 0, W, H);
+    const blob = await new Promise((r) => c.toBlob(r, 'image/png'));
+    const file = new File([blob], `quran-page-${String(n).padStart(3, '0')}.png`, { type: 'image/png' });
+    if (navigator.canShare?.({ files: [file] })) { await navigator.share({ files: [file] }); return; }
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = file.name; document.body.append(a); a.click(); a.remove();
+  } finally { URL.revokeObjectURL(url); }
+}
 let pageUrl;
 let tasmee = false;
 async function mushafPage(n) {
   n = Math.min(604, Math.max(1, n || 1));
   store.set('lastPage', n);
+  khatma.reached(n);
   const marked = () => store.get('marks', []).includes(n);
   let revealed = 0;
-  view.innerHTML = `<div class="row"><button id="prev">${icon('chevron_right')} السابقة</button><button id="mark">${icon(marked() ? 'bookmark' : 'bookmark_border')} ${n}</button><button id="next">التالية ${icon('chevron_left')}</button></div><p style="text-align:center;margin:8px"><button class="btn" id="tasmee">${tasmee ? 'إنهاء التسميع' : 'التسميع'}</button></p>
+  view.innerHTML = `<div class="row"><button id="prev">${icon('chevron_right')} السابقة</button><button id="mark">${icon(marked() ? 'bookmark' : 'bookmark_border')} ${n}</button><button id="next">التالية ${icon('chevron_left')}</button></div><p style="text-align:center;margin:8px"><button class="btn" id="tasmee">${tasmee ? 'إنهاء التسميع' : 'التسميع'}</button> <button class="btn" id="img">حفظ كصورة</button></p>
     <div class="row" id="tools"${tasmee ? '' : ' hidden'}><button id="hide">أخفِ سطر</button><button class="btn" id="show">اكشف سطر</button><button id="showAll">اكشف الكل</button></div>
     <div class="page" id="page"><p class="foot">جارٍ التحميل…</p></div>`;
   const go = (p) => { if (p >= 1 && p <= 604) location.replace('#mushaf/' + p); };
@@ -158,6 +235,11 @@ async function mushafPage(n) {
   $('#hide').onclick = () => reveal(revealed - 1);
   $('#showAll').onclick = () => reveal(revealed === 15 ? 0 : 15);
   $('#tasmee').onclick = () => { tasmee = !tasmee; mushafPage(n); };
+  $('#img').onclick = async (e) => {
+    const b = e.currentTarget; b.disabled = true;
+    try { await savePageImage(n); } catch (err) { if (err?.name !== 'AbortError') banner('تعذّر حفظ الصورة.'); }
+    b.disabled = false;
+  };
   let x = null;
   box.ontouchstart = (e) => { x = e.touches.length === 1 ? e.touches[0].clientX : null; };
   box.ontouchend = (e) => { if (x === null) return; const dx = e.changedTouches[0].clientX - x; if (Math.abs(dx) > 70) go(n + (dx > 0 ? 1 : -1)); };
@@ -247,6 +329,78 @@ pages.audio = async (arg) => {
   draw('');
 };
 
+pages.khatma = () => {
+  const k = khatma;
+  if (!k.on) {
+    let days = 30;
+    view.innerHTML = `<div class="card">ابدأ ختمة جديدة. اختر في كم يوم تريد أن تختم:<p>${[7, 10, 15, 30, 60].map((d) => `<button class="btn${d === days ? '' : ' alt'}" data-d="${d}">${d} يوم</button>`).join(' ')}</p><p id="perday"></p><button class="btn" id="begin">ابدأ الختمة</button></div>${store.get('kDone', 0) ? `<p class="foot">ختمات أتممتها: ${store.get('kDone')}</p>` : ''}`;
+    const show = () => { $('#perday').textContent = `الورد اليومي: ${Math.ceil(604 / days)} صفحة تقريبًا`; view.querySelectorAll('[data-d]').forEach((b) => b.classList.toggle('alt', Number(b.dataset.d) !== days)); };
+    on('[data-d]', (el) => { days = Number(el.dataset.d); show(); });
+    show();
+    $('#begin').onclick = () => { k.begin(days); pages.khatma(); };
+    return;
+  }
+  if (k.done) {
+    view.innerHTML = '<div class="card"><b>أتممت الختمة. تقبّل الله منك.</b></div><p style="text-align:center"><button class="btn" id="again">ابدأ ختمة جديدة</button></p>';
+    $('#again').onclick = () => { k.stop(true); pages.khatma(); };
+    return;
+  }
+  const left = Math.max(0, k.target - k.page);
+  view.innerHTML = `<div class="card">اليوم ${k.day} من ${k.days}<progress max="604" value="${k.page}" style="width:100%"></progress>قرأت ${k.page} من 604 صفحة<hr>هدف اليوم: الوصول إلى صفحة ${k.target}<br>${left ? `المتبقي اليوم: ${left} صفحة` : 'أتممت ورد اليوم'}</div>
+    <p style="text-align:center"><button class="btn" data-go="${k.page + 1}">اقرأ من صفحة ${k.page + 1}</button> <button class="btn alt" id="mark">سجّلت ورد اليوم</button> <button class="btn alt" id="stop">إنهاء الختمة</button></p>
+    <p class="foot">يتقدّم التقدّم تلقائيًا كلما قرأت صفحات المصحف بالترتيب.</p>`;
+  on('[data-go]', (el) => { location.hash = 'mushaf/' + el.dataset.go; });
+  $('#mark').onclick = () => { store.set('kPage', Math.max(k.page, k.target)); pages.khatma(); };
+  $('#stop').onclick = () => { if (confirm('إنهاء هذه الختمة؟')) { k.stop(false); pages.khatma(); } };
+};
+
+pages.voice = async () => {
+  const Rec = window.SpeechRecognition || window.webkitSpeechRecognition;
+  let q;
+  try { q = await loadQuran(); } catch { view.innerHTML = '<p class="foot">تعذّر فتح نص القرآن.</p>'; return; }
+  view.innerHTML = `<div class="card">اختر الموضع الذي ستسمّعه ثم اقرأ من حفظك. الكلمات تظهر وأنت تقرأ.</div>
+    <select id="vs">${q.names.map((n, i) => `<option value="${i}">${i + 1}. سورة ${esc(n)}</option>`).join('')}</select>
+    <select id="vf"></select><select id="vc">${[1, 2, 3, 5, 7, 10].map((c) => `<option value="${c}"${c === 3 ? ' selected' : ''}>${c} آيات</option>`).join('')}</select>
+    <p style="text-align:center"><button class="btn" id="vgo">${icon('mic')} ابدأ التسميع</button></p>
+    ${Rec ? '' : '<p class="foot">هذا المتصفح لا يدعم التعرّف على الصوت. جرّب Chrome على الأندرويد.</p>'}
+    <p class="foot">التعرّف على الصوت العربي مساعد وليس حكمًا: قد يخطئ في فهم كلمة قلتها صحيحة، فراجع المصحف عند الشك. يحتاج إلى الإنترنت، ولا يصحّح التجويد. على Safari قد لا يعمل أو يكون ضعيف الدقة.</p>`;
+  const fill = () => { $('#vf').innerHTML = q.ayahs[$('#vs').value].map((_, i) => `<option value="${i}">من آية ${i + 1}</option>`).join(''); };
+  $('#vs').onchange = fill; fill();
+  $('#vgo').onclick = () => {
+    if (!Rec) return banner('هذا المتصفح لا يدعم التعرّف على الصوت.');
+    const from = Number($('#vf').value), count = Number($('#vc').value);
+    const text = q.ayahs[$('#vs').value].slice(from, from + count).join(' ');
+    const shown = [], expected = [];
+    for (const w of text.split(/\s+/)) { const n = normWord(w); if (n) { shown.push(w); expected.push(n); } }
+    voiceSession(Rec, shown, expected);
+  };
+};
+
+function voiceSession(Rec, shown, expected) {
+  let base = '', current = '', listening = true, ended = false, peek = false, rec, note = '';
+  const spoken = () => `${base} ${current}`.split(/\s+/).map(normWord).filter(Boolean);
+  const draw = () => {
+    const j = judge(expected, spoken());
+    const c = (s) => j.filter((x) => x === s).length;
+    view.innerHTML = `<div class="words">${shown.map((w, i) => j[i] === 'c' ? `<span class="w ok">${esc(w)}</span>` : j[i] === 'w' ? `<span class="w bad">${esc(w)}</span>` : (peek || ended) ? `<span class="w ${ended ? 'miss' : ''}">${esc(w)}</span>` : `<span class="w hide">${'•'.repeat(Math.min(6, Math.max(2, expected[i].length)))}</span>`).join(' ')}</div>
+      <p class="foot" id="vnote">${note}</p><p style="text-align:center">صحيح ${c('c')} · أخطاء ${c('w')} · متبقي ${c('p')}</p>
+      <p style="text-align:center">${ended ? '' : `<button class="btn" id="vstop">${listening ? 'انتهيت' : 'تابع'}</button> `}<button class="btn alt" id="vpeek">${peek ? 'أخفِ' : 'أظهر النص'}</button> <button class="btn alt" id="vnew">من جديد</button></p>`;
+    $('#vpeek').onclick = () => { peek = !peek; draw(); };
+    $('#vnew').onclick = () => { stop(); pages.voice(); };
+    if ($('#vstop')) $('#vstop').onclick = () => { if (listening) { stop(); ended = true; draw(); } else { listening = true; start(); draw(); } };
+  };
+  const start = () => {
+    rec = new Rec(); rec.lang = 'ar-SA'; rec.continuous = true; rec.interimResults = true;
+    rec.onresult = (e) => { current = [...e.results].map((r) => r[0].transcript).join(' '); draw(); };
+    rec.onerror = (e) => { if (e.error === 'not-allowed' || e.error === 'service-not-allowed') { listening = false; note = 'لم يتم السماح باستخدام الميكروفون.'; draw(); } };
+    rec.onend = () => { base = `${base} ${current}`.trim(); current = ''; if (listening) { try { start(); } catch {} } };
+    try { rec.start(); } catch { note = 'تعذّر تشغيل الميكروفون.'; }
+  };
+  const stop = () => { listening = false; voiceStop = null; try { rec?.stop(); } catch {} };
+  voiceStop = stop;
+  draw(); start();
+}
+
 pages.downloads = async () => {
   const empty = '<p class="foot">لا توجد تنزيلات بعد. افتح التلاوات واختر القارئ ثم اضغط علامة التنزيل.</p>';
   if (!('caches' in window)) { view.innerHTML = empty; return; }
@@ -273,7 +427,7 @@ pages.prayer = () => {
     <select id="city">${options(cityList, c)}</select><select id="method">${options(Object.keys(METHODS), store.get('method', Object.keys(METHODS)[0]))}</select>
     <label class="row card"><span>العصر على المذهب الحنفي</span><input type="checkbox" id="hanafi"${store.get('hanafi', false) ? ' checked' : ''}></label>
     ${t.map((time, i) => `<div class="card row"><span>${PRAYERS[i]}<br><small>${clock(time)}</small></span><span><button data-off="${i},1" aria-label="تأخير دقيقة">＋</button> <small>${store.get('offset' + i, 0)}</small> <button data-off="${i},-1" aria-label="تقديم دقيقة">－</button></span></div>`).join('')}
-    <div class="card"><button class="btn" id="arm">${armed ? 'إيقاف الأذان' : 'تفعيل الأذان'}</button><p><small>في نسخة الويب يُسمع الأذان فقط والتطبيق مفتوح على الشاشة.</small></p></div>`;
+    <div class="card"><select id="sound">${Object.entries(SOUNDS).map(([k, v]) => `<option value="${k}"${store.get('sound', 'adhan') === k ? ' selected' : ''}>${v}</option>`).join('')}</select><button class="btn" id="test">جرّب الصوت</button> <button class="btn" id="arm">${armed ? 'إيقاف الأذان' : 'تفعيل الأذان'}</button><p><small>في نسخة الويب يُسمع الأذان فقط والتطبيق مفتوح على الشاشة.</small></p></div>`;
   $('#city').onchange = (e) => { store.set('city', e.target.value); pages.prayer(); };
   $('#method').onchange = (e) => { store.set('method', e.target.value); pages.prayer(); };
   $('#hanafi').onchange = (e) => { store.set('hanafi', e.target.checked); pages.prayer(); };
@@ -285,6 +439,8 @@ pages.prayer = () => {
       () => alert('تعذّر تحديد الموقع. اسمح للمتصفح بالوصول إليه أو اختر المدينة.'),
       { timeout: 30000 });
   };
+  $('#sound').onchange = (e) => store.set('sound', e.target.value);
+  $('#test').onclick = () => { unlockAdhan(); ring('هذا تنبيه تجريبي'); };
   $('#arm').onclick = () => { armed = !armed; if (armed) unlockAdhan(); else $('#adhan').pause(); pages.prayer(); };
 };
 
@@ -309,8 +465,20 @@ function autoLocate() {
 document.addEventListener('visibilitychange', () => { if (!document.hidden) autoLocate(); });
 
 /* iOS only lets audio start from a tap, so the player is unlocked when the adhan is enabled. */
-let armed = false, rang = 0, upcoming;
+let armed = false, rang = 0, upcoming, audioCtx;
+const SOUNDS = { adhan: 'الأذان', beep: 'نغمة قصيرة', silent: 'تنبيه مكتوب فقط' };
+function ring(text) {
+  banner(text);
+  const sound = store.get('sound', 'adhan');
+  if (sound === 'adhan') $('#adhan').play().catch(() => {});
+  else if (sound === 'beep' && audioCtx) [0, 0.4, 0.8].forEach((t) => {
+    const o = audioCtx.createOscillator(), g = audioCtx.createGain();
+    o.connect(g); g.connect(audioCtx.destination); o.frequency.value = 880; g.gain.value = 0.3;
+    o.start(audioCtx.currentTime + t); o.stop(audioCtx.currentTime + t + 0.25);
+  });
+}
 function unlockAdhan() {
+  try { audioCtx ||= new (window.AudioContext || window.webkitAudioContext)(); audioCtx.resume(); } catch {}
   const a = $('#adhan');
   a.src = 'adhan.ogg';
   a.muted = true;
@@ -324,7 +492,7 @@ setInterval(() => {
   if (late < 0) return;
   if (late < 120000 && rang !== upcoming.time.getTime()) {
     rang = upcoming.time.getTime();
-    $('#adhan').play().catch(() => alert(`حان الآن موعد أذان ${PRAYERS[upcoming.i]}`));
+    ring(`حان الآن موعد أذان ${PRAYERS[upcoming.i]}`);
   }
   upcoming = nextPrayer();
 }, 1000);
@@ -400,18 +568,19 @@ pages.calendar = () => {
 pages.settings = () => {
   view.innerHTML = `<div class="card"><button class="btn" id="wipe">حذف المصحف والتلاوات المحفوظة</button></div>
     <div class="card"><b>م: أحمد كريم</b><p>${COPYRIGHT}</p></div>
-    <div class="card"><b>المصادر</b><p>المصحف: مجمع الملك فهد (quran-ws)<br>التلاوات: mp3quran.net<br>الأذكار: Seen-Arabic (MIT)<br>الأحاديث: الأربعون النووية، fawazahmed0/hadith-api<br>المواقيت: مكتبة adhan من Batoul Apps</p></div>
+    <div class="card"><b>المصادر</b><p>المصحف: مجمع الملك فهد (quran-ws)<br>نص القرآن: quran-json (CC-BY-4.0) ومطابَق مع نسخة ثانية<br>التلاوات: mp3quran.net<br>الأذكار: Seen-Arabic (MIT)<br>الأحاديث: الأربعون النووية، fawazahmed0/hadith-api<br>المواقيت: مكتبة adhan من Batoul Apps</p></div>
     <div class="card">للتثبيت على الآيفون: من Safari اضغط زر المشاركة ثم «إضافة إلى الشاشة الرئيسية».</div>`;
   $('#wipe').onclick = async () => { if (confirm('حذف الملفات المحفوظة؟') && 'caches' in window) { await caches.delete('mushaf'); await caches.delete('audio'); alert('تم الحذف.'); } };
 };
 
 /* ---------- navigation ---------- */
-const TITLES = { home: 'مصحف ومؤذن بدون انترنت', mushaf: 'المصحف', audio: 'التلاوات', prayer: 'المواقيت', adhkar: 'الأذكار', hadith: 'الأربعون النووية', tasbih: 'المسبحة', qibla: 'القبلة', calendar: 'التقويم الهجري', settings: 'الإعدادات', downloads: 'التنزيلات' };
+const TITLES = { home: 'مصحف ومؤذن بدون انترنت', mushaf: 'المصحف', audio: 'التلاوات', prayer: 'المواقيت', adhkar: 'الأذكار', hadith: 'الأربعون النووية', tasbih: 'المسبحة', qibla: 'القبلة', calendar: 'التقويم الهجري', settings: 'الإعدادات', downloads: 'التنزيلات', khatma: 'ختمتي', voice: 'تسميع صوتي' };
 const TABS = [['home','home','الرئيسية'],['menu_book','mushaf','المصحف'],['headphones','audio','التلاوات'],['access_time','prayer','المواقيت']];
 function route() {
   const [name, arg] = decodeURIComponent(location.hash.slice(1)).split('/');
   const page = pages[name] ? name : 'home';
   stopCompass();
+  voiceStop?.();
   if (page !== 'mushaf' || !arg) tasmee = false;
   view.innerHTML = '';
   view.scrollTop = 0;
@@ -422,8 +591,8 @@ function route() {
 }
 $('#back').onclick = () => history.back();
 function theme(dark) { document.documentElement.classList.toggle('dark', dark); $('#theme').innerHTML = icon(dark ? 'light_mode' : 'dark_mode'); }
-$('#theme').onclick = () => { store.set('dark', !store.get('dark', false)); theme(store.get('dark')); };
-theme(store.get('dark', false));
+$('#theme').onclick = () => { store.set('dark', !store.get('dark', true)); theme(store.get('dark')); };
+theme(store.get('dark', true));
 addEventListener('hashchange', route);
 setInterval(() => { if (['', '#home'].includes(location.hash)) route(); }, 60000);
 route();
