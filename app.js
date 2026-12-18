@@ -120,11 +120,14 @@ const pages = {};
 pages.home = async () => {
   const p = nextPrayer(), h = shifted(new Date());
   const tiles = [['menu_book','المصحف','mushaf'],['headphones','التلاوات','audio'],['access_time','المواقيت','prayer'],['flag','ختمتي','khatma'],['mic','تسميع صوتي','voice'],['bookmark_border','التسميع','tasmee'],['download','التنزيلات','downloads'],['wb_twilight','الأذكار','adhkar'],['format_quote','الأحاديث','hadith'],['touch_app','المسبحة','tasbih'],['explore','القبلة','qibla'],['calendar_month','التقويم','calendar'],['settings','الإعدادات','settings']];
-  view.innerHTML = `<div class="hero">${h.d} ${MONTHS[h.m - 1]} ${h.y} هـ · ${esc(city())}<div class="gold">الصلاة القادمة</div><b>${PRAYERS[p.i]}</b>${clock(p.time)}<div>${remaining(p.time)}</div></div>
+  view.innerHTML = `<div class="greet"><b>السلام عليكم</b><small>نسأل الله أن يجعل يومك مباركًا</small></div>
+    <div class="hero"><div class="gold">الصلاة القادمة</div><strong>${PRAYERS[p.i]}</strong><div class="cd" id="cd" dir="ltr"></div><small>${clock(p.time)} · ${h.d} ${MONTHS[h.m - 1]} ${h.y} هـ · ${esc(city())} · الشروق ${clock(timesFor(new Date())[1])}</small><br><button class="btn gold-btn" data-go="prayer">مواقيت أكثر</button></div>
     <div class="strip">${timesFor(new Date()).map((t, i) => (i === 1 ? '' : `<div class="${i === p.i ? 'next' : ''}"><b>${PRAYERS[i]}</b><br>${clock(t).replace(/ [صم]$/, '')}</div>`)).join('')}</div>
-    ${store.get('lastPage') ? `<div class="card row"><span>متابعتك للقرآن · صفحة ${store.get('lastPage')}</span><button class="btn" data-go="mushaf/${store.get('lastPage')}">تابع</button></div>` : ''}
-    <div class="grid">${tiles.map(([i, l, r]) => `<button class="card" data-go="${r}">${icon(i)}${l}</button>`).join('')}</div>
+    ${store.get('lastPage') ? `<div class="cont"><button class="btn dark" data-go="mushaf/${store.get('lastPage')}">تابع</button><span><small>متابعتك للقرآن</small><br><b>صفحة ${store.get('lastPage')}</b></span></div>` : ''}
+    <div class="grid">${tiles.map(([i, l, r]) => `<button class="card" data-go="${r}"><span class="ic">${icon(i)}</span>${l}</button>`).join('')}</div>
     <div id="daily"></div><p class="foot">${COPYRIGHT}</p>`;
+  const tick = () => { const e = $('#cd'); if (!e) return; const ms = Math.max(0, p.time - new Date()), z = (n) => String(n).padStart(2, '0'); e.textContent = `${z(Math.floor(ms / 3600000))}:${z(Math.floor(ms / 60000) % 60)}:${z(Math.floor(ms / 1000) % 60)}`; };
+  tick(); clearInterval(pages.home.t); pages.home.t = setInterval(tick, 1000);
   on('[data-go]', (el) => {
     if (el.dataset.go !== 'tasmee') { location.hash = el.dataset.go; return; }
     tasmee = true;
@@ -586,7 +589,7 @@ function route() {
   view.scrollTop = 0;
   $('#title').textContent = TITLES[page];
   $('#back').innerHTML = page === 'home' ? '' : icon('arrow_forward');
-  $('#nav').innerHTML = TABS.map(([i, r, l]) => `<button class="${r === page ? 'on' : ''}" onclick="location.hash='${r}'"><span>${icon(i)}</span>${l}</button>`).join('');
+  $('#nav').innerHTML = TABS.map(([i, r, l]) => `<button class="${r === page ? 'on' : ''}" onclick="location.hash='${r}'">${icon(i)}<small>${l}</small></button>`).join('');
   pages[page](arg);
 }
 $('#back').onclick = () => history.back();

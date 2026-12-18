@@ -22,7 +22,7 @@ header button{color:#fff;width:40px}
 button,select,input{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
 svg{fill:currentColor;width:24px;height:24px;vertical-align:middle}
 main{flex:1;overflow-y:auto;padding:14px}
-nav{display:flex;background:var(--card);border-top:1px solid #c6a66455;padding-bottom:env(safe-area-inset-bottom)}
+nav{display:flex;background:var(--card)}
 nav button{flex:1;padding:8px 0;font-size:12px;display:flex;flex-direction:column;align-items:center}
 nav .on span{background:#c6a66455;border-radius:16px;padding:0 18px}
 .card{background:var(--card);border:1px solid #c6a66455;border-radius:18px;padding:16px;margin-bottom:10px;text-align:center}
@@ -48,3 +48,30 @@ select,input[type=text],input[type=search]{width:100%;border:1px solid #c6a664aa
 #player audio{width:100%}
 [hidden]{display:none!important}
 .foot{text-align:center;font-size:12px;padding:12px;opacity:.8}
+
+/* Night-green look */
+body{background:linear-gradient(#0B3F31,#05201A) fixed}
+:root:not(.dark) body{background:var(--bg)}
+nav{margin:0 12px calc(env(safe-area-inset-bottom) + 10px);border-radius:28px;background:#0A3329;border:1px solid #c6a66478;padding:6px;gap:4px}
+nav button{flex-direction:column;align-items:center;border-radius:22px;padding:8px 0;color:#ffffffb3;font-size:11px;font-weight:700}
+nav button svg{color:var(--gold);width:24px;height:24px}
+nav button.on{background:var(--gold);color:#052E23}
+nav button.on svg{color:#052E23}
+.greet{text-align:center;margin-bottom:14px;display:flex;flex-direction:column;align-items:center;gap:2px}
+.greet img{width:78px;height:78px;border-radius:22px;border:1.5px solid var(--gold);margin-bottom:8px}
+.greet b{font-size:20px}.greet small{opacity:.8}
+.hero{padding:18px 16px;border-radius:26px;border:1.5px solid #c6a664c8}
+.hero strong{display:block;font-size:30px;font-weight:700}
+.hero .cd{font-size:46px;font-weight:700;letter-spacing:2px;font-variant-numeric:tabular-nums}
+.hero small{opacity:.8}
+.gold-btn{background:var(--gold);color:#052E23;margin-top:10px;font-weight:700}
+.strip div{background:linear-gradient(#12503F,#0A3329);color:#fff;border-radius:18px;padding:10px 2px}
+.strip .next{border:2px solid var(--gold);background:linear-gradient(#12503F,#0A3329)}
+.cont{display:flex;align-items:center;justify-content:space-between;background:#F6EFD9;color:#1b1f1d;border-radius:22px;padding:14px;margin-bottom:12px;text-align:right}
+.btn.dark{background:#052E23;color:#fff}
+.grid{gap:10px}
+.grid button.card{background:linear-gradient(#12503F,#0A3329);color:#fff;border:1px solid #c6a6646e;border-radius:20px;font-weight:700;font-size:13px;min-height:108px}
+.grid .ic{width:54px;height:54px;border-radius:16px;background:#0A2E25;border:1px solid #c6a664a0;display:flex;align-items:center;justify-content:center}
+.grid svg{color:var(--gold);width:30px;height:30px}
+
+.greet{height:230px;border-radius:26px;justify-content:flex-end;padding-bottom:14px;color:#fff;background:linear-gradient(#00000033,#05201Acc),url(icons/hero.jpg) center/cover}
