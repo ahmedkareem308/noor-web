@@ -414,9 +414,18 @@ pages.downloads = async () => {
   try { data = await loadCatalog(); } catch { view.innerHTML = empty; return; }
   const mine = data.reciters.map((r) => ({ r, saved: r.surahs.filter((s) => urls.has(track(r, s))) })).filter((x) => x.saved.length);
   view.innerHTML = mine.map(({ r, saved }, i) => `<div class="card"><b>${esc(r.name)}</b><div>${esc(r.moshaf)}</div></div>`
-    + saved.map((s) => `<div class="card row"><button class="list" data-play="${i},${s}">${s}. سورة ${esc(data.names[s] || s)}</button><button data-del="${i},${s}" aria-label="حذف">${icon('delete')}</button></div>`).join('')).join('') || empty;
+    + saved.map((s) => `<div class="card row"><button class="list" data-play="${i},${s}">${s}. سورة ${esc(data.names[s] || s)}</button><button data-file="${i},${s}" aria-label="حفظ في ملفات الهاتف">${icon('download')}</button><button data-del="${i},${s}" aria-label="حذف">${icon('delete')}</button></div>`).join('')).join('') || empty;
   const pick = (value) => { const [i, s] = value.split(',').map(Number); return { ...mine[i], s }; };
   on('[data-play]', (el) => { const { r, saved, s } = pick(el.dataset.play); play(r, s, saved); });
+  on('[data-file]', async (el) => {
+    const { r, s } = pick(el.dataset.file);
+    const saved = await cache.match(track(r, s));
+    if (!saved) return;
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(await saved.blob());
+    a.download = `${String(s).padStart(3, '0')} ${data.names[s] || s} - ${r.name}.mp3`;
+    document.body.append(a); a.click(); a.remove();
+  });
   on('[data-del]', async (el) => { const { r, s } = pick(el.dataset.del); await cache.delete(track(r, s)); pages.downloads(); });
 };
 
@@ -430,7 +439,7 @@ pages.prayer = () => {
     <select id="city">${options(cityList, c)}</select><select id="method">${options(Object.keys(METHODS), store.get('method', Object.keys(METHODS)[0]))}</select>
     <label class="row card"><span>العصر على المذهب الحنفي</span><input type="checkbox" id="hanafi"${store.get('hanafi', false) ? ' checked' : ''}></label>
     ${t.map((time, i) => `<div class="card row"><span>${PRAYERS[i]}<br><small>${clock(time)}</small></span><span><button data-off="${i},1" aria-label="تأخير دقيقة">＋</button> <small>${store.get('offset' + i, 0)}</small> <button data-off="${i},-1" aria-label="تقديم دقيقة">－</button></span></div>`).join('')}
-    <div class="card"><select id="sound">${Object.entries(SOUNDS).map(([k, v]) => `<option value="${k}"${store.get('sound', 'adhan') === k ? ' selected' : ''}>${v}</option>`).join('')}</select><button class="btn" id="test">جرّب الصوت</button> <button class="btn" id="arm">${armed ? 'إيقاف الأذان' : 'تفعيل الأذان'}</button><p><small>في نسخة الويب يُسمع الأذان فقط والتطبيق مفتوح على الشاشة.</small></p></div>`;
+    <div class="card"><select id="sound">${Object.entries(SOUNDS()).map(([k, v]) => `<option value="${k}"${(store.get('sound', 'adhan') === k || (k === ADHANS[0].file && store.get('sound', 'adhan') === 'adhan')) ? ' selected' : ''}>${esc(v)}</option>`).join('')}</select><button class="btn" id="test">جرّب الصوت</button> <button class="btn" id="arm">${armed ? 'إيقاف الأذان' : 'تفعيل الأذان'}</button><p><small>في نسخة الويب يُسمع الأذان فقط والتطبيق مفتوح على الشاشة.</small></p></div>`;
   $('#city').onchange = (e) => { store.set('city', e.target.value); pages.prayer(); };
   $('#method').onchange = (e) => { store.set('method', e.target.value); pages.prayer(); };
   $('#hanafi').onchange = (e) => { store.set('hanafi', e.target.checked); pages.prayer(); };
@@ -442,7 +451,7 @@ pages.prayer = () => {
       () => alert('تعذّر تحديد الموقع. اسمح للمتصفح بالوصول إليه أو اختر المدينة.'),
       { timeout: 30000 });
   };
-  $('#sound').onchange = (e) => store.set('sound', e.target.value);
+  $('#sound').onchange = (e) => { store.set('sound', e.target.value); if (armed) unlockAdhan(); };
   $('#test').onclick = () => { unlockAdhan(); ring('هذا تنبيه تجريبي'); };
   $('#arm').onclick = () => { armed = !armed; if (armed) unlockAdhan(); else $('#adhan').pause(); pages.prayer(); };
 };
@@ -469,11 +478,14 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) auto
 
 /* iOS only lets audio start from a tap, so the player is unlocked when the adhan is enabled. */
 let armed = false, rang = 0, upcoming, audioCtx;
-const SOUNDS = { adhan: 'الأذان', beep: 'نغمة قصيرة', silent: 'تنبيه مكتوب فقط' };
+let ADHANS = [{ file: 'adhan.ogg', label: 'الأذان' }];
+const SOUNDS = () => ({ ...Object.fromEntries(ADHANS.map((a) => [a.file, a.label])), beep: 'نغمة قصيرة', silent: 'تنبيه مكتوب فقط' });
+const adhanFile = () => { const s = store.get('sound', 'adhan'); return /\.(ogg|mp3)$/.test(s) ? s : ADHANS[0].file; };
+json('data/adhans.json').then((l) => { if (l.length) ADHANS = l; }).catch(() => {});
 function ring(text) {
   banner(text);
   const sound = store.get('sound', 'adhan');
-  if (sound === 'adhan') $('#adhan').play().catch(() => {});
+  if (sound === 'adhan' || /\.(ogg|mp3)$/.test(sound)) $('#adhan').play().catch(() => {});
   else if (sound === 'beep' && audioCtx) [0, 0.4, 0.8].forEach((t) => {
     const o = audioCtx.createOscillator(), g = audioCtx.createGain();
     o.connect(g); g.connect(audioCtx.destination); o.frequency.value = 880; g.gain.value = 0.3;
@@ -483,7 +495,7 @@ function ring(text) {
 function unlockAdhan() {
   try { audioCtx ||= new (window.AudioContext || window.webkitAudioContext)(); audioCtx.resume(); } catch {}
   const a = $('#adhan');
-  a.src = 'adhan.ogg';
+  a.src = adhanFile();
   a.muted = true;
   a.play().then(() => { a.pause(); a.currentTime = 0; a.muted = false; }).catch(() => { a.muted = false; });
   upcoming = nextPrayer();
